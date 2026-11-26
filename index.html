@@ -1797,12 +1797,18 @@
         // the saved (encrypted) copy opens the app at once – but only within a week of the last online check
         loadFlapCache().then(cached => {
           if (!cached || document.getElementById('app-shell').style.display === 'flex') return;
-          if (offlineExpired()) { showOfflineExpired(); return; }
+          if (offlineExpired()) { if (navigator.onLine === false) showOfflineExpired(); else setLoginText('Checking in online…'); return; }
           initializeSystem(cached); personalise(null, false);
         });
 
-        fetch(API_URL + "?action=auto_login&email=" + encodeURIComponent(savedEmail) + "&token=" + encodeURIComponent(savedToken))
-          .then(res => res.json())
+        const ctl = window.AbortController ? new AbortController() : null;
+        const giveUp = setTimeout(() => { if (ctl) ctl.abort(); }, 30000);
+        fetch(API_URL + "?action=auto_login&email=" + encodeURIComponent(savedEmail) + "&token=" + encodeURIComponent(savedToken), ctl ? { signal: ctl.signal } : {})
+          .then(res => res.text().then(txt => {
+            clearTimeout(giveUp);
+            try { return JSON.parse(txt); }
+            catch (e) { const err = new Error('server sent ' + res.status + ' ' + (txt.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) || '(empty)')); err.checkin = true; throw err; }
+          }))
           .then(data => { 
             if (data.flaps && !data.locked) {
                 markVerified(); saveFlapCache(data.flaps);
@@ -1811,8 +1817,9 @@
                 personalise(data, true);
             } else { logOut(); } 
           })
-          .catch(() => {
-              if (hasFlapCache()) { if (offlineExpired()) showOfflineExpired(); }
+          .catch(err => {
+              clearTimeout(giveUp);
+              if (hasFlapCache()) { if (offlineExpired()) showCheckinProblem(err); }
               else {
                  document.getElementById('login-desc').innerText = "Unable to reach the server. Please enter your email address to receive a new OTP.";
                  const emailBox = document.getElementById('email-input');
@@ -5091,6 +5098,21 @@
     function showOfflineExpired() {
       document.getElementById('login-desc').innerText = 'For your security, Amanyu’s Flapendium checks in online once a week. Please connect to the internet – the app will open by itself as soon as you are online.';
       window.addEventListener('online', () => location.reload(), { once: true });
+    }
+    // The weekly check-in could not be completed: say why, and offer to try again or to log in afresh
+    function showCheckinProblem(err) {
+      const off = navigator.onLine === false;
+      if (off) { showOfflineExpired(); }
+      else setLoginText('For your security, Amanyu’s Flapendium checks in online once a week – but the server could not be reached just now.');
+      if (document.getElementById('checkin-help')) return;
+      const reason = !err ? 'unknown' : err.name === 'AbortError' ? 'no answer within 30 seconds' : err.checkin ? err.message : ('network error – ' + (err.message || err.name || 'failed to fetch'));
+      const box = document.createElement('div'); box.id = 'checkin-help';
+      box.innerHTML = '<button type="button" class="pm-btn" id="ci-retry">Try again</button>' +
+        '<button type="button" id="ci-relog" style="display:block;width:100%;margin-top:10px;padding:12px;border-radius:14px;background:transparent;border:1.5px solid var(--accent-blue);color:var(--accent-blue);font:inherit;font-weight:700;cursor:pointer">Log in again</button>' +
+        '<div style="margin-top:14px;font-size:0.72rem;color:var(--text-muted);word-break:break-word">Details for Dr Amanyu: ' + escapeAttr(reason) + ' · ' + escapeAttr(appVersionText) + ' · ' + new Date().toLocaleString() + '</div>';
+      document.getElementById('login-desc').after(box);
+      document.getElementById('ci-retry').onclick = () => location.reload();
+      document.getElementById('ci-relog').onclick = () => { const em = localStorage.getItem('flap_email') || ''; try { localStorage.setItem('flap_gate_email', em); } catch (e) {} logOut(); };
     }
     function hasFlapCache() { try { return !!(localStorage.getItem(FLAP_CACHE_KEY) || localStorage.getItem('flap_data_cache')); } catch (e) { return false; } }
     async function cacheKey() {
