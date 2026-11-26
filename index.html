@@ -1801,6 +1801,11 @@
           initializeSystem(cached); personalise(null, false);
         });
 
+        setTimeout(() => {
+          if (document.getElementById('app-shell').style.display === 'flex' || document.getElementById('checkin-help')) return;
+          if (!/^(Signing in|Checking in)/.test(document.getElementById('login-desc').innerText)) return;
+          const err = new Error('still signing in after 40 seconds'); err.checkin = true; showCheckinProblem(err);
+        }, 40000);
         const ctl = window.AbortController ? new AbortController() : null;
         const giveUp = setTimeout(() => { if (ctl) ctl.abort(); }, 30000);
         fetch(API_URL + "?action=auto_login&email=" + encodeURIComponent(savedEmail) + "&token=" + encodeURIComponent(savedToken), ctl ? { signal: ctl.signal } : {})
@@ -1812,14 +1817,17 @@
           .then(data => { 
             if (data.flaps && !data.locked) {
                 markVerified(); saveFlapCache(data.flaps);
-                applyServerFavourites(data.favourites);
-                initializeSystem(data.flaps);
-                personalise(data, true);
+                try {
+                  applyServerFavourites(data.favourites);
+                  initializeSystem(data.flaps);
+                  personalise(data, true);
+                } catch (e) { const err = new Error('app error – ' + (e && e.message || e)); err.checkin = true; showCheckinProblem(err); }
             } else { logOut(); } 
           })
           .catch(err => {
               clearTimeout(giveUp);
-              if (hasFlapCache()) { if (offlineExpired()) showCheckinProblem(err); }
+              if (document.getElementById('app-shell').style.display === 'flex') return;   // already open from the saved copy
+              if (hasFlapCache()) showCheckinProblem(err);
               else {
                  document.getElementById('login-desc').innerText = "Unable to reach the server. Please enter your email address to receive a new OTP.";
                  const emailBox = document.getElementById('email-input');
@@ -5103,7 +5111,7 @@
     function showCheckinProblem(err) {
       const off = navigator.onLine === false;
       if (off) { showOfflineExpired(); }
-      else setLoginText('For your security, Amanyu’s Flapendium checks in online once a week – but the server could not be reached just now.');
+      else setLoginText(offlineExpired() ? 'For your security, Amanyu’s Flapendium checks in online once a week – but the server could not be reached just now.' : 'Amanyu’s Flapendium could not sign you in just now.');
       if (document.getElementById('checkin-help')) return;
       const reason = !err ? 'unknown' : err.name === 'AbortError' ? 'no answer within 30 seconds' : err.checkin ? err.message : ('network error – ' + (err.message || err.name || 'failed to fetch'));
       const box = document.createElement('div'); box.id = 'checkin-help';
